@@ -1,0 +1,6 @@
+{
+  "name": "CTU-HG Connect — Hòa An Hub",
+  "description": "Cổng kết nối sinh viên Đại học Cần Thơ Cơ sở Hậu Giang (Khu Hòa An): ghép xe 40km, cứu hộ SOS xe cộ, Locket CSHG và hoạt động Đoàn - Hội.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
