@@ -29,13 +29,30 @@ import {
   CarpoolPost,
   LocketMoment,
   LocketReactionType,
+  ModerationConfig,
+  ModerationReport,
+  ModerationStatus,
   SosAlert,
   SosIssueType,
   StudentUser,
   StudySchedule,
   VolunteerCampaign,
 } from './types';
-import { loadFromStorage, saveToStorage, STORAGE_KEYS } from './utils/ctuHelpers';
+import { loadFromStorage, STORAGE_KEYS } from './utils/ctuHelpers';
+import {
+  DEFAULT_MODERATION_CONFIG,
+  evaluateCarpoolSubmission,
+  evaluateLocketSubmission,
+  evaluateSosSubmission,
+  evaluateTextSafety,
+} from './utils/moderationEngine';
+import { pruneAppData, safeSaveWithQuotaRecovery } from './utils/storageManager';
+import {
+  checkVercelHealth,
+  pullVercelCloudState,
+  pushVercelCloudState,
+  VercelHealthStatus,
+} from './utils/vercelSync';
 
 export default function App() {
   const [usersDb, setUsersDb] = useState<StudentUser[]>(() =>
@@ -44,14 +61,32 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<StudentUser | null>(() =>
     loadFromStorage<StudentUser | null>(STORAGE_KEYS.CURRENT_USER, null)
   );
+  const [moderationConfig, setModerationConfig] = useState<ModerationConfig>(() =>
+    loadFromStorage<ModerationConfig>(
+      STORAGE_KEYS.MODERATION_CONFIG,
+      DEFAULT_MODERATION_CONFIG
+    )
+  );
   const [carpools, setCarpools] = useState<CarpoolPost[]>(() =>
-    loadFromStorage<CarpoolPost[]>(STORAGE_KEYS.CARPOOLS, INITIAL_CARPOOLS)
+    pruneAppData({
+      carpools: loadFromStorage<CarpoolPost[]>(STORAGE_KEYS.CARPOOLS, INITIAL_CARPOOLS),
+      lockets: [],
+      sosAlerts: [],
+    }).carpools
   );
   const [sosAlerts, setSosAlerts] = useState<SosAlert[]>(() =>
-    loadFromStorage<SosAlert[]>(STORAGE_KEYS.SOS_ALERTS, INITIAL_SOS_ALERTS)
+    pruneAppData({
+      carpools: [],
+      lockets: [],
+      sosAlerts: loadFromStorage<SosAlert[]>(STORAGE_KEYS.SOS_ALERTS, INITIAL_SOS_ALERTS),
+    }).sosAlerts
   );
   const [lockets, setLockets] = useState<LocketMoment[]>(() =>
-    loadFromStorage<LocketMoment[]>(STORAGE_KEYS.LOCKETS, INITIAL_LOCKETS)
+    pruneAppData({
+      carpools: [],
+      lockets: loadFromStorage<LocketMoment[]>(STORAGE_KEYS.LOCKETS, INITIAL_LOCKETS),
+      sosAlerts: [],
+    }).lockets
   );
   const [campaigns, setCampaigns] = useState<VolunteerCampaign[]>(() =>
     loadFromStorage<VolunteerCampaign[]>(STORAGE_KEYS.CAMPAIGNS, INITIAL_CAMPAIGNS)
@@ -63,30 +98,104 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('carpool');
   const [showSosModal, setShowSosModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [storageRefreshTick, setStorageRefreshTick] = useState(0);
+  const [vercelStatus, setVercelStatus] = useState<VercelHealthStatus | null>(null);
+  const [isSyncingVercel, setIsSyncingVercel] = useState(false);
+
+  const autoQuotaCleanup = () => {
+    const pruned = pruneAppData({ carpools, lockets, sosAlerts });
+    setCarpools(pruned.carpools.slice(0, 25));
+    setLockets(pruned.lockets.slice(0, 15));
+    setSosAlerts(pruned.sosAlerts.filter((s) => s.status !== 'resolved'));
+  };
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.USERS_DB, usersDb);
+    safeSaveWithQuotaRecovery(STORAGE_KEYS.USERS_DB, usersDb, autoQuotaCleanup);
+    setStorageRefreshTick((t) => t + 1);
   }, [usersDb]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.CURRENT_USER, currentUser);
+    safeSaveWithQuotaRecovery(STORAGE_KEYS.CURRENT_USER, currentUser, autoQuotaCleanup);
+    setStorageRefreshTick((t) => t + 1);
   }, [currentUser]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.CARPOOLS, carpools);
+    safeSaveWithQuotaRecovery(STORAGE_KEYS.CARPOOLS, carpools, autoQuotaCleanup);
+    setStorageRefreshTick((t) => t + 1);
   }, [carpools]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.SOS_ALERTS, sosAlerts);
+    safeSaveWithQuotaRecovery(STORAGE_KEYS.SOS_ALERTS, sosAlerts, autoQuotaCleanup);
+    setStorageRefreshTick((t) => t + 1);
   }, [sosAlerts]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.LOCKETS, lockets);
+    safeSaveWithQuotaRecovery(STORAGE_KEYS.LOCKETS, lockets, autoQuotaCleanup);
+    setStorageRefreshTick((t) => t + 1);
   }, [lockets]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.CAMPAIGNS, campaigns);
+    safeSaveWithQuotaRecovery(STORAGE_KEYS.CAMPAIGNS, campaigns, autoQuotaCleanup);
+    setStorageRefreshTick((t) => t + 1);
   }, [campaigns]);
+
+  useEffect(() => {
+    safeSaveWithQuotaRecovery(STORAGE_KEYS.MODERATION_CONFIG, moderationConfig, autoQuotaCleanup);
+  }, [moderationConfig]);
+
+  // Check Vercel Serverless API & pull shared state if Vercel KV is attached
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const health = await checkVercelHealth();
+      if (!active) return;
+      setVercelStatus(health);
+      if (health.cloudSyncEnabled) {
+        const cloud = await pullVercelCloudState();
+        if (!active || !cloud.state) return;
+        if (Array.isArray(cloud.state.carpools) && cloud.state.carpools.length > 0) {
+          setCarpools(cloud.state.carpools);
+        }
+        if (Array.isArray(cloud.state.lockets) && cloud.state.lockets.length > 0) {
+          setLockets(cloud.state.lockets);
+        }
+        if (Array.isArray(cloud.state.sosAlerts) && cloud.state.sosAlerts.length > 0) {
+          setSosAlerts(cloud.state.sosAlerts);
+        }
+        if (Array.isArray(cloud.state.campaigns) && cloud.state.campaigns.length > 0) {
+          setCampaigns(cloud.state.campaigns);
+        }
+        if (cloud.state.moderationConfig) {
+          setModerationConfig(cloud.state.moderationConfig);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Debounced background push to Vercel KV whenever shared collections change
+  useEffect(() => {
+    if (!vercelStatus?.cloudSyncEnabled) return;
+    const timer = setTimeout(() => {
+      void pushVercelCloudState({
+        carpools,
+        lockets,
+        sosAlerts,
+        campaigns,
+        moderationConfig,
+      });
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [
+    vercelStatus?.cloudSyncEnabled,
+    carpools,
+    lockets,
+    sosAlerts,
+    campaigns,
+    moderationConfig,
+  ]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -125,18 +234,39 @@ export default function App() {
     showToast('Đã khôi phục toàn bộ dữ liệu mẫu CTU-HG Connect.');
   };
 
-  // Carpool Handlers
+  // Carpool Handlers (with Automated Screening & Post-Moderation)
   const handleCreateCarpool = (
     payload: Omit<CarpoolPost, 'id' | 'createdAt' | 'matchedUserIds'>
   ) => {
+    const decision = evaluateCarpoolSubmission({
+      isVerifiedUser: payload.authorVerified,
+      pickupPoint: payload.pickupPoint,
+      dropoffPoint: payload.dropoffPoint,
+      fuelShare: payload.fuelShare,
+      note: payload.note,
+      vehicleType: payload.vehicleType,
+      config: moderationConfig,
+    });
+
+    if (!decision.allowedToPublish) {
+      showToast(`Từ chối tự động: ${decision.reason}`);
+      return;
+    }
+
     const newRide: CarpoolPost = {
       ...payload,
       id: `ride-${Date.now()}`,
       matchedUserIds: [],
       createdAt: new Date().toISOString(),
+      moderation: decision.record,
     };
     setCarpools((prev) => [newRide, ...prev]);
-    showToast('Đã đăng tin ghép xe lên bảng tin tuyến 40km!');
+
+    if (decision.status === 'auto_approved') {
+      showToast('Đã phê duyệt tự động & đăng tin ghép xe lên bảng tin!');
+    } else {
+      showToast(`Đã đăng kèm gắn cờ hậu kiểm: ${decision.reason}`);
+    }
   };
 
   const handleToggleMatchCarpool = (rideId: string) => {
@@ -172,6 +302,18 @@ export default function App() {
     note: string;
   }) => {
     if (!currentUser) return;
+    const decision = evaluateSosSubmission({
+      isVerifiedUser: currentUser.isVerified,
+      locationText: payload.locationText,
+      note: payload.note,
+      config: moderationConfig,
+    });
+
+    if (!decision.allowedToPublish) {
+      showToast(`Không thể gửi tín hiệu: ${decision.reason}`);
+      return;
+    }
+
     const newSos: SosAlert = {
       id: `sos-${Date.now()}`,
       requesterId: currentUser.id,
@@ -184,10 +326,11 @@ export default function App() {
       note: payload.note,
       status: 'open',
       createdAt: new Date().toISOString(),
+      moderation: decision.record,
     };
     setSosAlerts((prev) => [newSos, ...prev]);
     setActiveTab('carpool');
-    showToast('Đã phát tín hiệu SOS Xe Cộ lên đầu bảng tin cứu hộ!');
+    showToast('Đã phê duyệt khẩn cấp & phát tín hiệu SOS Xe Cộ!');
   };
 
   const handleAssistSos = (sosId: string) => {
@@ -210,15 +353,31 @@ export default function App() {
 
   const handleResolveSos = (sosId: string) => {
     setSosAlerts((prev) =>
-      prev.map((sos) => (sos.id === sosId ? { ...sos, status: 'resolved' } : sos))
+      prev.map((sos) =>
+        sos.id === sosId
+          ? { ...sos, status: 'resolved', resolvedAt: new Date().toISOString() }
+          : sos
+      )
     );
     showToast('Đã cập nhật trạng thái cứu hộ hoàn tất an toàn.');
   };
 
-  // Locket Handlers
+  // Locket Handlers (with Automated Screening)
   const handleCreateMoment = (
     payload: Omit<LocketMoment, 'id' | 'createdAt' | 'reactions' | 'replies' | 'userReacted'>
   ) => {
+    const decision = evaluateLocketSubmission({
+      isVerifiedUser: payload.authorVerified,
+      caption: payload.caption,
+      locationTag: payload.locationTag,
+      config: moderationConfig,
+    });
+
+    if (!decision.allowedToPublish) {
+      showToast(`Từ chối tự động: ${decision.reason}`);
+      return;
+    }
+
     const newMoment: LocketMoment = {
       ...payload,
       id: `locket-${Date.now()}`,
@@ -226,9 +385,14 @@ export default function App() {
       userReacted: [],
       replies: [],
       createdAt: new Date().toISOString(),
+      moderation: decision.record,
     };
     setLockets((prev) => [newMoment, ...prev]);
-    showToast('Đã chia sẻ khoảnh khắc lên Locket CSHG!');
+    if (decision.status === 'auto_approved') {
+      showToast('Đã phê duyệt tự động & chia sẻ lên Locket CSHG!');
+    } else {
+      showToast(`Đã đăng kèm chuyển hậu kiểm: ${decision.reason}`);
+    }
   };
 
   const handleReactMoment = (momentId: string, emoji: LocketReactionType) => {
@@ -252,6 +416,11 @@ export default function App() {
 
   const handleReplyMoment = (momentId: string, text: string) => {
     if (!currentUser) return;
+    const safety = evaluateTextSafety(text, moderationConfig);
+    if (safety.blocked) {
+      showToast(`Phản hồi bị chặn tự động: ${safety.reason}`);
+      return;
+    }
     setLockets((prev) =>
       prev.map((m) => {
         if (m.id !== momentId) return m;
@@ -304,6 +473,178 @@ export default function App() {
     setCurrentUser(updatedUser);
     setUsersDb((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
     showToast('Đã cập nhật lịch học tại CSHG và gợi ý ghép xe!');
+  };
+
+  // Community Reporting & Officer Post-Moderation
+  const buildUpdatedModeration = (
+    existing: CarpoolPost['moderation'],
+    report: ModerationReport
+  ) => {
+    const base = existing || {
+      status: 'auto_approved' as ModerationStatus,
+      reason: 'Phê duyệt tự động ban đầu.',
+      checkedAt: new Date().toISOString(),
+      reports: [],
+    };
+    const nextReports = [...base.reports, report];
+    const shouldAutoHide = nextReports.length >= moderationConfig.autoHideReportThreshold;
+    return {
+      ...base,
+      status: (shouldAutoHide ? 'hidden' : 'flagged') as ModerationStatus,
+      reason: shouldAutoHide
+        ? `Tự động tạm ẩn do đạt ngưỡng ${nextReports.length} báo cáo từ cộng đồng, chờ hậu kiểm.`
+        : `Đã nhận báo cáo từ sinh viên và chuyển vào hàng đợi hậu kiểm.`,
+      reports: nextReports,
+    };
+  };
+
+  const handleReportCarpool = (rideId: string, reason: string) => {
+    if (!currentUser) return;
+    const report: ModerationReport = {
+      id: `rep-${Date.now()}`,
+      reporterName: currentUser.fullName,
+      reporterMssv: currentUser.mssv,
+      reason,
+      createdAt: new Date().toISOString(),
+    };
+    setCarpools((prev) =>
+      prev.map((r) =>
+        r.id === rideId ? { ...r, moderation: buildUpdatedModeration(r.moderation, report) } : r
+      )
+    );
+    showToast('Đã ghi nhận báo cáo và chuyển tin vào hàng đợi hậu kiểm!');
+  };
+
+  const handleReportMoment = (momentId: string, reason: string) => {
+    if (!currentUser) return;
+    const report: ModerationReport = {
+      id: `rep-${Date.now()}`,
+      reporterName: currentUser.fullName,
+      reporterMssv: currentUser.mssv,
+      reason,
+      createdAt: new Date().toISOString(),
+    };
+    setLockets((prev) =>
+      prev.map((m) =>
+        m.id === momentId
+          ? { ...m, moderation: buildUpdatedModeration(m.moderation, report) }
+          : m
+      )
+    );
+    showToast('Đã gửi báo cáo khoảnh khắc Locket vào hàng đợi hậu kiểm!');
+  };
+
+  const handleModerateItem = (
+    kind: 'carpool' | 'locket' | 'sos',
+    id: string,
+    nextStatus: ModerationStatus,
+    note?: string
+  ) => {
+    if (!currentUser) return;
+    const applyUpdate = <T extends { id: string; createdAt: string; moderation?: CarpoolPost['moderation'] }>(
+      item: T
+    ): T => {
+      if (item.id !== id) return item;
+      const base = item.moderation || {
+        status: 'auto_approved' as ModerationStatus,
+        reason: '',
+        checkedAt: item.createdAt,
+        reports: [],
+      };
+      return {
+        ...item,
+        moderation: {
+          ...base,
+          status: nextStatus,
+          reason: note || base.reason,
+          checkedAt: new Date().toISOString(),
+          reviewedBy: `${currentUser.fullName} (${currentUser.mssv})`,
+        },
+      };
+    };
+
+    if (kind === 'carpool') setCarpools((prev) => prev.map(applyUpdate));
+    if (kind === 'locket') setLockets((prev) => prev.map(applyUpdate));
+    if (kind === 'sos') setSosAlerts((prev) => prev.map(applyUpdate));
+
+    showToast(
+      nextStatus === 'hidden'
+        ? 'Đã ẩn bài viết sau hậu kiểm.'
+        : 'Đã hậu kiểm và xác nhận hiển thị bài viết.'
+    );
+  };
+
+  const handleToggleRole = () => {
+    if (!currentUser) return;
+    const nextRole: StudentUser['role'] =
+      currentUser.role === 'officer' ? 'student' : 'officer';
+    const updatedUser: StudentUser = { ...currentUser, role: nextRole };
+    setCurrentUser(updatedUser);
+    setUsersDb((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
+    showToast(
+      nextRole === 'officer'
+        ? 'Đã bật chế độ Cán bộ Đoàn - Hội (Hậu kiểm duyệt).'
+        : 'Đã chuyển về chế độ Sinh viên CTU.'
+    );
+  };
+
+  const handleCleanupOldData = () => {
+    const pruned = pruneAppData({ carpools, lockets, sosAlerts });
+    // Also remove resolved SOS immediately when user runs manual cleanup
+    const activeSosOnly = pruned.sosAlerts.filter((s) => s.status !== 'resolved');
+    const resolvedRemoved = pruned.sosAlerts.length - activeSosOnly.length;
+    setCarpools(pruned.carpools);
+    setLockets(pruned.lockets);
+    setSosAlerts(activeSosOnly);
+    setStorageRefreshTick((t) => t + 1);
+    showToast(
+      `Đã tối ưu bộ nhớ: dọn ${pruned.removedCount + resolvedRemoved} bản ghi cũ/đã hoàn tất.`
+    );
+  };
+
+  const handleImportBackupJson = (rawJson: string) => {
+    try {
+      const parsed = JSON.parse(rawJson);
+      const data = parsed?.data || parsed;
+      if (Array.isArray(data.CARPOOLS)) setCarpools(data.CARPOOLS);
+      if (Array.isArray(data.LOCKETS)) setLockets(data.LOCKETS);
+      if (Array.isArray(data.SOS_ALERTS)) setSosAlerts(data.SOS_ALERTS);
+      if (Array.isArray(data.CAMPAIGNS)) setCampaigns(data.CAMPAIGNS);
+      if (Array.isArray(data.USERS_DB)) setUsersDb(data.USERS_DB);
+      showToast('Khôi phục dữ liệu từ bản sao lưu JSON thành công!');
+    } catch {
+      showToast('Tệp JSON sao lưu không hợp lệ.');
+    }
+  };
+
+  const handleSyncWithVercel = async () => {
+    setIsSyncingVercel(true);
+    try {
+      const health = await checkVercelHealth();
+      setVercelStatus(health);
+      if (!health.reachable) {
+        showToast('Đang chạy cục bộ (localStorage). Deploy lên Vercel để kích hoạt API.');
+        return;
+      }
+      if (!health.cloudSyncEnabled) {
+        showToast('Đã kết nối Vercel API! Gắn Vercel KV hoặc Upstash Redis để bật đồng bộ đa thiết bị.');
+        return;
+      }
+      const res = await pushVercelCloudState({
+        carpools,
+        lockets,
+        sosAlerts,
+        campaigns,
+        moderationConfig,
+      });
+      if (res.saved) {
+        showToast(`Đã đồng bộ dữ liệu lên Vercel KV (${health.region}) thành công!`);
+      } else {
+        showToast('Không thể đồng bộ lên Vercel KV lúc này.');
+      }
+    } finally {
+      setIsSyncingVercel(false);
+    }
   };
 
   if (!currentUser) {
@@ -489,6 +830,7 @@ export default function App() {
                 onOpenSosModal={() => setShowSosModal(true)}
                 onAssistSos={handleAssistSos}
                 onResolveSos={handleResolveSos}
+                onReportCarpool={handleReportCarpool}
               />
             )}
 
@@ -499,6 +841,7 @@ export default function App() {
                 onCreateMoment={handleCreateMoment}
                 onReactMoment={handleReactMoment}
                 onReplyMoment={handleReplyMoment}
+                onReportMoment={handleReportMoment}
               />
             )}
 
@@ -507,7 +850,13 @@ export default function App() {
                 currentUser={currentUser}
                 newsList={newsList}
                 campaigns={campaigns}
+                carpools={carpools}
+                lockets={lockets}
+                sosAlerts={sosAlerts}
+                moderationConfig={moderationConfig}
                 onToggleRegisterCampaign={handleToggleRegisterCampaign}
+                onUpdateModerationConfig={setModerationConfig}
+                onModerateItem={handleModerateItem}
               />
             )}
 
@@ -517,7 +866,14 @@ export default function App() {
                 carpools={carpools}
                 sosAlerts={sosAlerts}
                 campaigns={campaigns}
+                storageRefreshTick={storageRefreshTick}
+                vercelStatus={vercelStatus}
+                isSyncingVercel={isSyncingVercel}
                 onUpdateSchedule={handleUpdateSchedule}
+                onToggleRole={handleToggleRole}
+                onCleanupOldData={handleCleanupOldData}
+                onImportBackupJson={handleImportBackupJson}
+                onSyncWithVercel={() => void handleSyncWithVercel()}
                 onLogout={handleLogout}
                 onResetDemoData={handleResetDemoData}
               />

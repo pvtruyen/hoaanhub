@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   BadgeCheck,
   Camera,
+  Flag,
   Image as ImageIcon,
   Link2,
   MapPin,
@@ -13,6 +14,8 @@ import {
 import { LOCKET_PRESET_IMAGES } from '../data/mockData';
 import { LocketMoment, LocketReactionType, StudentUser } from '../types';
 import { formatRelativeVi } from '../utils/ctuHelpers';
+import { compressImageFile, formatBytesVi } from '../utils/storageManager';
+import { ReportModal } from './ReportModal';
 
 interface LocketTabProps {
   currentUser: StudentUser;
@@ -22,6 +25,7 @@ interface LocketTabProps {
   ) => void;
   onReactMoment: (momentId: string, emoji: LocketReactionType) => void;
   onReplyMoment: (momentId: string, text: string) => void;
+  onReportMoment: (momentId: string, reason: string) => void;
 }
 
 const REACTION_LIST: LocketReactionType[] = ['❤️', '😂', '🔥', '🛵'];
@@ -34,15 +38,18 @@ export const LocketTab: React.FC<LocketTabProps> = ({
   onCreateMoment,
   onReactMoment,
   onReplyMoment,
+  onReportMoment,
 }) => {
   const [showComposer, setShowComposer] = useState(false);
   const [imageUrl, setImageUrl] = useState(LOCKET_PRESET_IMAGES[0].url);
+  const [compressionNote, setCompressionNote] = useState<string | null>(null);
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [caption, setCaption] = useState('');
   const [locationTag, setLocationTag] = useState('Giảng đường CSHG Hòa An');
   const [moodLabel, setMoodLabel] = useState('Thư giãn');
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [reportTarget, setReportTarget] = useState<LocketMoment | null>(null);
   const [floatingBurst, setFloatingBurst] = useState<{
     id: string;
     momentId: string;
@@ -51,17 +58,21 @@ export const LocketTab: React.FC<LocketTabProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImageUrl(reader.result);
-        setCustomUrlInput('');
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const result = await compressImageFile(file, 960, 0.78);
+      setImageUrl(result.dataUrl);
+      setCustomUrlInput('');
+      setCompressionNote(
+        `Đã nén tối ưu lưu trữ: ${formatBytesVi(result.originalBytes)} → ${formatBytesVi(
+          result.compressedBytes
+        )} (-${result.savedPercent}%)`
+      );
+    } catch {
+      setCompressionNote('Không thể xử lý tệp ảnh đã chọn.');
+    }
   };
 
   const handleApplyCustomUrl = () => {
@@ -88,6 +99,7 @@ export const LocketTab: React.FC<LocketTabProps> = ({
 
     setCaption('');
     setCustomUrlInput('');
+    setCompressionNote(null);
     setShowComposer(false);
   };
 
@@ -221,7 +233,10 @@ export const LocketTab: React.FC<LocketTabProps> = ({
                   <button
                     key={preset.url}
                     type="button"
-                    onClick={() => setImageUrl(preset.url)}
+                    onClick={() => {
+                      setImageUrl(preset.url);
+                      setCompressionNote(null);
+                    }}
                     className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
                       imageUrl === preset.url
                         ? 'border-[#0054A6] bg-[#0054A6]/10 text-[#0054A6] font-semibold'
@@ -232,6 +247,11 @@ export const LocketTab: React.FC<LocketTabProps> = ({
                   </button>
                 ))}
               </div>
+              {compressionNote && (
+                <p className="text-[11px] font-medium text-[#00A859] font-mono-tabular">
+                  {compressionNote}
+                </p>
+              )}
             </div>
 
             {/* Caption <= 60 chars */}
@@ -311,8 +331,16 @@ export const LocketTab: React.FC<LocketTabProps> = ({
 
       {/* Locket Photo Cards Feed */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {moments.map((moment) => {
+        {moments
+          .filter(
+            (m) =>
+              m.moderation?.status !== 'hidden' ||
+              m.authorId === currentUser.id ||
+              currentUser.role === 'officer'
+          )
+          .map((moment) => {
           const isImgBroken = brokenImages[moment.id];
+          const isAuthor = moment.authorId === currentUser.id;
 
           return (
             <article
@@ -337,9 +365,22 @@ export const LocketTab: React.FC<LocketTabProps> = ({
                       <span>{formatRelativeVi(moment.createdAt)}</span>
                     </p>
                   </div>
-                  <span className="text-xs font-semibold text-[#00A859] whitespace-nowrap">
-                    {moment.moodLabel}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs font-semibold text-[#00A859] whitespace-nowrap">
+                      {moment.moodLabel}
+                    </span>
+                    {!isAuthor && (
+                      <button
+                        type="button"
+                        onClick={() => setReportTarget(moment)}
+                        title="Báo cáo hậu kiểm"
+                        aria-label="Báo cáo hậu kiểm"
+                        className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-amber-50 text-slate-400 hover:text-amber-700 flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Large Rounded Photo Frame */}
@@ -456,6 +497,19 @@ export const LocketTab: React.FC<LocketTabProps> = ({
           );
         })}
       </div>
+
+      <ReportModal
+        isOpen={Boolean(reportTarget)}
+        targetTitle={
+          reportTarget ? `${reportTarget.authorName}: "${reportTarget.caption}"` : ''
+        }
+        onClose={() => setReportTarget(null)}
+        onSubmitReport={(reason) => {
+          if (reportTarget) {
+            onReportMoment(reportTarget.id, reason);
+          }
+        }}
+      />
     </div>
   );
 };

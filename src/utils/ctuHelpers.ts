@@ -113,6 +113,7 @@ export const STORAGE_KEYS = {
   LOCKETS: 'ctuhg_lockets_v1',
   CAMPAIGNS: 'ctuhg_campaigns_v1',
   NEWS: 'ctuhg_news_v1',
+  MODERATION_CONFIG: 'ctuhg_moderation_config_v1',
 };
 
 export function loadFromStorage<T>(key: string, fallback: T): T {

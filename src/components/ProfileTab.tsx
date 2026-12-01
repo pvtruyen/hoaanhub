@@ -19,13 +19,22 @@ import {
   VolunteerCampaign,
 } from '../types';
 import { formatPhoneNumber } from '../utils/ctuHelpers';
+import { VercelHealthStatus } from '../utils/vercelSync';
+import { StoragePanel } from './StoragePanel';
 
 interface ProfileTabProps {
   currentUser: StudentUser;
   carpools: CarpoolPost[];
   sosAlerts: SosAlert[];
   campaigns: VolunteerCampaign[];
+  storageRefreshTick: number;
+  vercelStatus: VercelHealthStatus | null;
+  isSyncingVercel: boolean;
   onUpdateSchedule: (schedule: StudySchedule) => void;
+  onToggleRole: () => void;
+  onCleanupOldData: () => void;
+  onImportBackupJson: (rawJson: string) => void;
+  onSyncWithVercel: () => void;
   onLogout: () => void;
   onResetDemoData: () => void;
 }
@@ -37,7 +46,14 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   carpools,
   sosAlerts,
   campaigns,
+  storageRefreshTick,
+  vercelStatus,
+  isSyncingVercel,
   onUpdateSchedule,
+  onToggleRole,
+  onCleanupOldData,
+  onImportBackupJson,
+  onSyncWithVercel,
   onLogout,
   onResetDemoData,
 }) => {
@@ -166,6 +182,34 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               </p>
             </div>
           </div>
+
+          {/* Role Switcher & Storage Panel */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-slate-900">Chế độ tài khoản</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {currentUser.role === 'officer'
+                  ? 'Đang bật quyền Cán bộ Đoàn - Hội (Hậu kiểm duyệt)'
+                  : 'Đang dùng quyền Sinh viên CTU tiêu chuẩn'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleRole}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-[#0054A6] whitespace-nowrap cursor-pointer"
+            >
+              {currentUser.role === 'officer' ? 'Về Sinh viên' : 'Bật Cán bộ duyệt'}
+            </button>
+          </div>
+
+          <StoragePanel
+            refreshTick={storageRefreshTick}
+            vercelStatus={vercelStatus}
+            isSyncingVercel={isSyncingVercel}
+            onCleanupOldData={onCleanupOldData}
+            onImportBackupJson={onImportBackupJson}
+            onSyncWithVercel={onSyncWithVercel}
+          />
 
           {/* Account Actions */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-2.5">

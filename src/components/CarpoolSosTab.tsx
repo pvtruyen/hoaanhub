@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Flag,
   MapPin,
   Navigation,
   Phone,
@@ -25,6 +26,7 @@ import {
   SosAlert,
   StudentUser,
 } from '../types';
+import { ReportModal } from './ReportModal';
 import {
   formatPhoneNumber,
   formatRelativeVi,
@@ -40,6 +42,7 @@ interface CarpoolSosTabProps {
   onOpenSosModal: () => void;
   onAssistSos: (sosId: string) => void;
   onResolveSos: (sosId: string) => void;
+  onReportCarpool: (rideId: string, reason: string) => void;
 }
 
 const PICKUP_PRESETS_CT = [
@@ -65,11 +68,13 @@ export const CarpoolSosTab: React.FC<CarpoolSosTabProps> = ({
   onOpenSosModal,
   onAssistSos,
   onResolveSos,
+  onReportCarpool,
 }) => {
   const [directionFilter, setDirectionFilter] = useState<'all' | RideDirection>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | RidePostType>('all');
   const [searchText, setSearchText] = useState('');
   const [copiedPhoneId, setCopiedPhoneId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<CarpoolPost | null>(null);
 
   // Create Carpool Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -94,6 +99,10 @@ export const CarpoolSosTab: React.FC<CarpoolSosTabProps> = ({
   const filteredCarpools = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return carpools.filter((ride) => {
+      const modStatus = ride.moderation?.status;
+      if (modStatus === 'hidden' && ride.authorId !== currentUser.id && currentUser.role !== 'officer') {
+        return false;
+      }
       if (directionFilter !== 'all' && ride.direction !== directionFilter) return false;
       if (typeFilter !== 'all' && ride.type !== typeFilter) return false;
       if (q) {
@@ -102,7 +111,7 @@ export const CarpoolSosTab: React.FC<CarpoolSosTabProps> = ({
       }
       return true;
     });
-  }, [carpools, directionFilter, typeFilter, searchText]);
+  }, [carpools, directionFilter, typeFilter, searchText, currentUser.id, currentUser.role]);
 
   // Schedule match indicator from user profile
   const recommendedCount = useMemo(() => {
@@ -514,6 +523,17 @@ export const CarpoolSosTab: React.FC<CarpoolSosTabProps> = ({
                         Ghi chú: {ride.note}
                       </p>
                     )}
+
+                    {ride.moderation?.status === 'flagged' && (
+                      <p className="text-[11px] font-semibold text-amber-700">
+                        Lưu ý hậu kiểm: {ride.moderation.reason}
+                      </p>
+                    )}
+                    {ride.moderation?.status === 'hidden' && (
+                      <p className="text-[11px] font-semibold text-red-700">
+                        Tin này đang tạm ẩn chờ hậu kiểm duyệt.
+                      </p>
+                    )}
                   </div>
 
                   {/* Footer: Masked/Unlocked Contact + Action Button */}
@@ -553,32 +573,46 @@ export const CarpoolSosTab: React.FC<CarpoolSosTabProps> = ({
                       )}
                     </div>
 
-                    {isAuthor ? (
-                      <span className="text-xs font-semibold text-[#0054A6] px-3 py-2 bg-[#0054A6]/8 rounded-xl">
-                        Tin bạn đã đăng ({ride.matchedUserIds.length} đã ghép)
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isFull}
-                        onClick={() => onToggleMatchCarpool(ride.id)}
-                        className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          isMatched
-                            ? 'bg-emerald-50 text-[#00A859] border border-[#00A859]/30 hover:bg-emerald-100'
+                    <div className="flex items-center gap-2">
+                      {!isAuthor && (
+                        <button
+                          type="button"
+                          onClick={() => setReportTarget(ride)}
+                          title="Báo cáo hậu kiểm"
+                          aria-label="Báo cáo hậu kiểm"
+                          className="min-h-[44px] min-w-[40px] px-2.5 rounded-xl border border-slate-200 hover:bg-amber-50 hover:border-amber-300 text-slate-500 hover:text-amber-700 flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
+                      {isAuthor ? (
+                        <span className="text-xs font-semibold text-[#0054A6] px-3 py-2 bg-[#0054A6]/8 rounded-xl">
+                          Tin bạn đã đăng ({ride.matchedUserIds.length} đã ghép)
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isFull}
+                          onClick={() => onToggleMatchCarpool(ride.id)}
+                          className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isMatched
+                              ? 'bg-emerald-50 text-[#00A859] border border-[#00A859]/30 hover:bg-emerald-100'
+                              : isFull
+                              ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                              : 'bg-[#0054A6] hover:bg-[#004488] text-white'
+                          }`}
+                        >
+                          {isMatched
+                            ? 'Đã ghép chuyến (Hủy)'
                             : isFull
-                            ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                            : 'bg-[#0054A6] hover:bg-[#004488] text-white'
-                        }`}
-                      >
-                        {isMatched
-                          ? 'Đã ghép chuyến (Hủy)'
-                          : isFull
-                          ? 'Đã đủ chỗ'
-                          : ride.type === 'offer'
-                          ? 'Đặt chỗ / Ghép chuyến'
-                          : 'Nhận chở / Ghép chuyến'}
-                      </button>
-                    )}
+                            ? 'Đã đủ chỗ'
+                            : ride.type === 'offer'
+                            ? 'Đặt chỗ / Ghép chuyến'
+                            : 'Nhận chở / Ghép chuyến'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
@@ -828,6 +862,21 @@ export const CarpoolSosTab: React.FC<CarpoolSosTabProps> = ({
           </div>
         </div>
       )}
+
+      <ReportModal
+        isOpen={Boolean(reportTarget)}
+        targetTitle={
+          reportTarget
+            ? `${reportTarget.authorName}: ${reportTarget.pickupPoint} → ${reportTarget.dropoffPoint}`
+            : ''
+        }
+        onClose={() => setReportTarget(null)}
+        onSubmitReport={(reason) => {
+          if (reportTarget) {
+            onReportCarpool(reportTarget.id, reason);
+          }
+        }}
+      />
     </div>
   );
 };

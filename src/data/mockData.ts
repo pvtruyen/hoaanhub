@@ -92,6 +92,12 @@ export const INITIAL_CARPOOLS: CarpoolPost[] = [
     note: 'Có sẵn nón bảo hiểm 3/4, chạy tốc độ 45–50km/h cực êm qua tuyến Cái Tắc.',
     matchedUserIds: [],
     createdAt: new Date(Date.now() - 25 * 60000).toISOString(),
+    moderation: {
+      status: 'auto_approved',
+      reason: 'Phê duyệt tự động: Tài khoản CTU đã xác thực, tuyến đường và mức chia xăng hợp lệ.',
+      checkedAt: new Date(Date.now() - 25 * 60000).toISOString(),
+      reports: [],
+    },
   },
   {
     id: 'ride-02',
@@ -114,6 +120,12 @@ export const INITIAL_CARPOOLS: CarpoolPost[] = [
     note: 'Tan tiết 9 là xuất phát về Cần Thơ ngay, ưu tiên bạn nữ hoặc mang ít balo.',
     matchedUserIds: [],
     createdAt: new Date(Date.now() - 55 * 60000).toISOString(),
+    moderation: {
+      status: 'auto_approved',
+      reason: 'Phê duyệt tự động: Tài khoản CTU đã xác thực, tuyến đường và mức chia xăng hợp lệ.',
+      checkedAt: new Date(Date.now() - 55 * 60000).toISOString(),
+      reports: [],
+    },
   },
   {
     id: 'ride-03',
@@ -136,6 +148,12 @@ export const INITIAL_CARPOOLS: CarpoolPost[] = [
     note: 'Mình có nón riêng, đúng 6h10 có mặt ở Cổng B, chia tiền xăng đầy đủ.',
     matchedUserIds: [],
     createdAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+    moderation: {
+      status: 'auto_approved',
+      reason: 'Phê duyệt tự động: Sinh viên CTU xác thực.',
+      checkedAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+      reports: [],
+    },
   },
   {
     id: 'ride-04',
@@ -158,6 +176,49 @@ export const INITIAL_CARPOOLS: CarpoolPost[] = [
     note: 'Ba mình lên đón cuối tuần còn trống 2 ghế sau, bạn nào về Khu II đi chung cho mát.',
     matchedUserIds: ['stu-02'],
     createdAt: new Date(Date.now() - 4 * 3600000).toISOString(),
+    moderation: {
+      status: 'auto_approved',
+      reason: 'Phê duyệt tự động: Chuyến đi hỗ trợ sinh viên miễn phí.',
+      checkedAt: new Date(Date.now() - 4 * 3600000).toISOString(),
+      reports: [],
+    },
+  },
+  {
+    id: 'ride-05',
+    authorId: 'stu-08',
+    authorName: 'Lý Gia Huy',
+    authorMssv: 'B2209114',
+    authorMajor: 'Kinh tế tài nguyên - K48',
+    authorPhone: '0971445820',
+    authorVerified: true,
+    type: 'offer',
+    direction: 'ct_to_hg',
+    departureDate: tomorrowDate,
+    departureTime: '07:00',
+    pickupPoint: 'Bến xe Trung tâm Cần Thơ',
+    dropoffPoint: 'Cổng chính CSHG Hòa An',
+    vehicleType: 'Xe tay ga AirBlade',
+    totalSeats: 1,
+    availableSeats: 1,
+    fuelShare: '65.000đ',
+    note: 'Chở kèm 1 vali cỡ lớn từ bến xe về Hòa An, hỗ trợ giao tận phòng trọ.',
+    matchedUserIds: [],
+    createdAt: new Date(Date.now() - 95 * 60000).toISOString(),
+    moderation: {
+      status: 'flagged',
+      reason:
+        'Mức chia xăng (65.000đ) vượt ngưỡng phi lợi nhuận 50.000đ/chuyến 40km · Đưa vào hậu kiểm.',
+      checkedAt: new Date(Date.now() - 95 * 60000).toISOString(),
+      reports: [
+        {
+          id: 'rep-mod-01',
+          reporterName: 'Trần Thảo Vy',
+          reporterMssv: 'B2204512',
+          reason: 'Mức chia xăng cao hơn mặt bằng sinh viên (15-25k)',
+          createdAt: new Date(Date.now() - 45 * 60000).toISOString(),
+        },
+      ],
+    },
   },
 ];
 
@@ -174,6 +235,12 @@ export const INITIAL_SOS_ALERTS: SosAlert[] = [
     note: 'Xe bị cán đinh xẹp bánh sau, tiệm sửa gần nhất đóng cửa nghỉ trưa. Bạn nào có bơm mini hoặc đi ngang hỗ trợ giúp mình với!',
     status: 'open',
     createdAt: new Date(Date.now() - 12 * 60000).toISOString(),
+    moderation: {
+      status: 'auto_approved',
+      reason: 'Phê duyệt khẩn cấp tự động: Tín hiệu SOS từ sinh viên CTU xác thực.',
+      checkedAt: new Date(Date.now() - 12 * 60000).toISOString(),
+      reports: [],
+    },
   },
 ];
 

@@ -1,5 +1,30 @@
 export type AppTab = 'carpool' | 'locket' | 'union' | 'profile';
 
+export type ModerationStatus = 'auto_approved' | 'flagged' | 'approved' | 'hidden';
+
+export interface ModerationReport {
+  id: string;
+  reporterName: string;
+  reporterMssv: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface ModerationRecord {
+  status: ModerationStatus;
+  reason: string;
+  checkedAt: string;
+  reviewedBy?: string;
+  reports: ModerationReport[];
+}
+
+export interface ModerationConfig {
+  autoApproveVerifiedUsers: boolean;
+  maxFuelShareVnd: number; // e.g., 50000 VND for 40km route
+  autoHideReportThreshold: number; // e.g., 2 reports triggers auto-hide for post-audit
+  blockExternalLinks: boolean;
+}
+
 export interface StudySchedule {
   daysAtCshg: string[]; // ['T2', 'T3', 'T4', ...]
   note: string;
@@ -44,6 +69,7 @@ export interface CarpoolPost {
   note: string;
   matchedUserIds: string[];
   createdAt: string;
+  moderation?: ModerationRecord;
 }
 
 export type SosIssueType =
@@ -67,6 +93,8 @@ export interface SosAlert {
   helperName?: string;
   helperPhone?: string;
   createdAt: string;
+  resolvedAt?: string;
+  moderation?: ModerationRecord;
 }
 
 export type LocketReactionType = '❤️' | '😂' | '🔥' | '🛵';
@@ -94,6 +122,7 @@ export interface LocketMoment {
   userReacted?: LocketReactionType[];
   replies: LocketReply[];
   createdAt: string;
+  moderation?: ModerationRecord;
 }
 
 export type NewsCategory =

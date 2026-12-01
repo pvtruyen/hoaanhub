@@ -7,22 +7,40 @@ import {
   ChevronRight,
   MapPin,
   Megaphone,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
 import {
   CampusNews,
+  CarpoolPost,
+  LocketMoment,
+  ModerationConfig,
+  ModerationStatus,
   NewsCategory,
+  SosAlert,
   StudentUser,
   VolunteerCampaign,
 } from '../types';
 import { formatPhoneNumber } from '../utils/ctuHelpers';
+import { ModerationConsole } from './ModerationConsole';
 
 interface UnionNewsTabProps {
   currentUser: StudentUser;
   newsList: CampusNews[];
   campaigns: VolunteerCampaign[];
+  carpools: CarpoolPost[];
+  lockets: LocketMoment[];
+  sosAlerts: SosAlert[];
+  moderationConfig: ModerationConfig;
   onToggleRegisterCampaign: (campaignId: string) => void;
+  onUpdateModerationConfig: (next: ModerationConfig) => void;
+  onModerateItem: (
+    kind: 'carpool' | 'locket' | 'sos',
+    id: string,
+    nextStatus: ModerationStatus,
+    note?: string
+  ) => void;
 }
 
 const NEWS_CATEGORIES: Array<'Tất cả' | NewsCategory> = [
@@ -37,11 +55,23 @@ export const UnionNewsTab: React.FC<UnionNewsTabProps> = ({
   currentUser,
   newsList,
   campaigns,
+  carpools,
+  lockets,
+  sosAlerts,
+  moderationConfig,
   onToggleRegisterCampaign,
+  onUpdateModerationConfig,
+  onModerateItem,
 }) => {
+  const [subView, setSubView] = useState<'feed' | 'moderation'>('feed');
   const [selectedCategory, setSelectedCategory] = useState<'Tất cả' | NewsCategory>('Tất cả');
   const [activeArticle, setActiveArticle] = useState<CampusNews | null>(null);
   const [confirmCampaign, setConfirmCampaign] = useState<VolunteerCampaign | null>(null);
+
+  const flaggedCount = useMemo(() => {
+    const all = [...carpools, ...lockets, ...sosAlerts];
+    return all.filter((i) => i.moderation?.status === 'flagged').length;
+  }, [carpools, lockets, sosAlerts]);
 
   const filteredNews = useMemo(() => {
     if (selectedCategory === 'Tất cả') return newsList;
@@ -56,7 +86,60 @@ export const UnionNewsTab: React.FC<UnionNewsTabProps> = ({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {/* Sub-view Switcher */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-2 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setSubView('feed')}
+            className={`min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              subView === 'feed'
+                ? 'bg-white text-[#0054A6] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Tin Cơ Sở & Tuyển TNV
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('moderation')}
+            className={`min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              subView === 'moderation'
+                ? 'bg-white text-[#0054A6] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-[#00A859]" />
+            <span>Hậu kiểm & Duyệt tự động</span>
+            {flaggedCount > 0 && (
+              <span className="font-mono-tabular text-[11px] font-bold text-amber-700">
+                ({flaggedCount})
+              </span>
+            )}
+          </button>
+        </div>
+
+        <p className="text-xs text-slate-500 px-2">
+          Vai trò hiện tại:{' '}
+          <strong className="text-slate-800">
+            {currentUser.role === 'officer' ? 'Cán bộ Đoàn - Hội (Kiểm duyệt)' : 'Sinh viên CTU'}
+          </strong>
+        </p>
+      </div>
+
+      {subView === 'moderation' ? (
+        <ModerationConsole
+          currentUser={currentUser}
+          config={moderationConfig}
+          carpools={carpools}
+          lockets={lockets}
+          sosAlerts={sosAlerts}
+          onUpdateConfig={onUpdateModerationConfig}
+          onModerateItem={onModerateItem}
+        />
+      ) : (
+        <div className="space-y-8">
       {/* SECTION 1: OFFICIAL CAMPUS & UNION NEWS */}
       <section aria-label="Bảng tin chính thống Cơ sở Hậu Giang" className="space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -226,6 +309,8 @@ export const UnionNewsTab: React.FC<UnionNewsTabProps> = ({
           })}
         </div>
       </section>
+        </div>
+      )}
 
       {/* ARTICLE READER MODAL */}
       {activeArticle && (
